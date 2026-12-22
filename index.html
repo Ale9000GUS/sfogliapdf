@@ -984,6 +984,13 @@
       pointer-events: none !important;
     }
 
+    .reader-view.is-zoomed .spread-wrapper,
+    .reader-view.is-zoomed .book-spread,
+    .reader-view.is-zoomed .page-slot canvas {
+      max-width: none;
+      max-height: none;
+    }
+
     .spread-wrapper {
       display: flex;
       align-items: center;
@@ -3687,9 +3694,14 @@
       const MAX_CANVAS_DIM = 4096;
       const MAX_CANVAS_PIXELS = 12000000;
 
-      async function renderPageOffscreen(pdfPage, cssScale, dpr, slot, token, trackCancel = true) {
+      async function renderPageOffscreen(pdfPage, cssScale, dpr, slot, token, trackCancel = true, isDouble = false) {
         const vpCss = pdfPage.getViewport({ scale: cssScale });
-        let renderScale = cssScale * dpr;
+        const baseVp = pdfPage.getViewport({ scale: 1 });
+        // Supersampling nitido per mobile: garantisce testo vettoriale leggibile anche con pinch-zoom
+        // su pagine molto larghe o dense (come libri illustrati e doppie pagine già unite).
+        const minLongSide = isDouble ? 1900 : 2800;
+        const supersampleScale = minLongSide / Math.max(baseVp.width, baseVp.height);
+        let renderScale = Math.max(cssScale * dpr, supersampleScale);
         let vpRender = pdfPage.getViewport({ scale: renderScale });
 
         // Limite di sicurezza GPU per evitare canvas bianchi/vuoti su Android e iOS con PDF ad alta risoluzione
@@ -3708,6 +3720,8 @@
         offscreen.height = Math.max(1, Math.round(vpRender.height));
 
         const offCtx = offscreen.getContext("2d", { alpha: false });
+        offCtx.imageSmoothingEnabled = true;
+        offCtx.imageSmoothingQuality = "high";
         offCtx.fillStyle = "#FFFFFF";
         offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
 
@@ -3737,6 +3751,8 @@
         visibleCanvas.style.width = `${cssW}px`;
         visibleCanvas.style.height = `${cssH}px`;
         const ctx = visibleCanvas.getContext("2d", { alpha: false });
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
         ctx.drawImage(offscreen, 0, 0);
       }
 
@@ -3786,12 +3802,12 @@
           const baseScale = state.fitMode === "width"
             ? availW / totalBaseW
             : Math.min(availW / totalBaseW, availH / maxBaseH);
-          const cssScale = Math.max(0.25, Math.min(4.0, baseScale * state.zoomFactor));
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const cssScale = Math.max(0.1, Math.min(4.0, baseScale * state.zoomFactor));
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
 
           const [buf1, buf2] = await Promise.all([
-            renderPageOffscreen(p1, cssScale, dpr, 1, null, false),
-            p2 ? renderPageOffscreen(p2, cssScale, dpr, 2, null, false) : Promise.resolve(null)
+            renderPageOffscreen(p1, cssScale, dpr, 1, null, false, isDouble),
+            p2 ? renderPageOffscreen(p2, cssScale, dpr, 2, null, false, isDouble) : Promise.resolve(null)
           ]);
           if (tokenAtSchedule !== state.renderToken) return;
           putSpreadCache(key, { buf1, buf2 });
@@ -3850,11 +3866,11 @@
               : Math.min(availW / totalBaseW, availH / maxBaseH);
 
             const cssScale = Math.max(0.1, Math.min(4.0, baseScale * state.zoomFactor));
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const dpr = Math.min(window.devicePixelRatio || 1, 3);
 
             [buf1, buf2] = await Promise.all([
-              renderPageOffscreen(page1, cssScale, dpr, 1, token, true),
-              page2 ? renderPageOffscreen(page2, cssScale, dpr, 2, token, true) : Promise.resolve(null)
+              renderPageOffscreen(page1, cssScale, dpr, 1, token, true, isDouble),
+              page2 ? renderPageOffscreen(page2, cssScale, dpr, 2, token, true, isDouble) : Promise.resolve(null)
             ]);
             if (token !== state.renderToken) return;
             putSpreadCache(cacheKey, { buf1, buf2 });

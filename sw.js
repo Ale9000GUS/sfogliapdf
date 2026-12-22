@@ -1,4 +1,4 @@
-const CACHE_NAME = "sfogliapdf-cache-v5";
+const CACHE_NAME = "sfogliapdf-cache-v6";
 
 const APP_SHELL = [
   "./",

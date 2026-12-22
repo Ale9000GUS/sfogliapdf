@@ -2262,6 +2262,8 @@
             e copia sicura dell'ArrayBuffer per evitare detach)
          =========================================================== */
       const PDFJS_WORKER_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      const PDFJS_CMAP_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/";
+      const PDFJS_STD_FONTS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/";
       let pdfWorkerAvailable = true;
 
       if (window.pdfjsLib) {
@@ -2276,21 +2278,26 @@
         if (!window.pdfjsLib) {
           throw new Error("Libreria PDF.js non disponibile. Verifica la connessione al primo avvio.");
         }
+        const buildOptions = (data, disableWorker) => ({
+          data,
+          disableWorker,
+          cMapUrl: PDFJS_CMAP_URL,
+          cMapPacked: true,
+          standardFontDataUrl: PDFJS_STD_FONTS_URL,
+          useSystemFonts: true
+        });
         const safeCopy1 = new Uint8Array(arrayBuffer.slice(0));
         try {
-          return await window.pdfjsLib.getDocument({
-            data: safeCopy1,
-            disableWorker: !pdfWorkerAvailable,
-            cMapPacked: true
-          }).promise;
-        } catch {
-          pdfWorkerAvailable = false;
-          const safeCopy2 = new Uint8Array(arrayBuffer.slice(0));
-          return await window.pdfjsLib.getDocument({
-            data: safeCopy2,
-            disableWorker: true,
-            cMapPacked: true
-          }).promise;
+          return await window.pdfjsLib.getDocument(buildOptions(safeCopy1, !pdfWorkerAvailable)).promise;
+        } catch (err) {
+          const msg = String(err && (err.message || err.name) || "");
+          // Fallback a main-thread solo se il problema riguarda il worker
+          if (pdfWorkerAvailable && /worker|cors|fetch|network|security|importscripts/i.test(msg)) {
+            pdfWorkerAvailable = false;
+            const safeCopy2 = new Uint8Array(arrayBuffer.slice(0));
+            return await window.pdfjsLib.getDocument(buildOptions(safeCopy2, true)).promise;
+          }
+          throw err;
         }
       }
 
@@ -2660,6 +2667,7 @@
 
         activeBook: null,
         pdfDoc: null,
+        isLandscapePdf: false,
         outlineItems: [],
         pageTextCache: new Map(),
         spreadCache: new Map(), // Pre-render LRU cache (max 2 spread)
@@ -3483,6 +3491,9 @@
          =========================================================== */
       function getEffectiveMode(mode) {
         if (mode !== "auto") return mode;
+        // Se le pagine del PDF sono già orizzontali (es. doppie pagine già affiancate come libri illustrati),
+        // in modalità Auto mostra 1 pagina alla volta per non rimpicciolire il testo.
+        if (state.isLandscapePdf) return "single";
         const w = el.readerStage.clientWidth || window.innerWidth;
         const h = el.readerStage.clientHeight || window.innerHeight;
         return w >= 760 && w >= h * 0.92 ? "cover-double" : "single";
@@ -3567,6 +3578,7 @@
         state.fitMode = "page";
         state.hasRenderedOnce = false;
         state.outlineItems = [];
+        state.isLandscapePdf = false;
         state.pageTextCache.clear();
         state.spreadCache.clear();
         state.searchToken++;
@@ -3594,6 +3606,16 @@
           state.pdfDoc = doc;
           state.numPages = doc.numPages;
 
+          // Rileva se il PDF è già impaginato in orizzontale (es. spread doppia pagina già unito)
+          try {
+            const sampleNum = doc.numPages >= 2 ? 2 : 1;
+            const samplePage = await doc.getPage(sampleNum);
+            const svp = samplePage.getViewport({ scale: 1 });
+            state.isLandscapePdf = svp.width > svp.height * 1.15;
+          } catch {
+            state.isLandscapePdf = false;
+          }
+
           el.pageSlider.max = String(doc.numPages);
           el.gotoInput.max = String(doc.numPages);
 
@@ -3603,9 +3625,10 @@
 
           await renderCurrentSpread();
           loadPdfOutline(doc);
-        } catch {
+        } catch (err) {
           el.readerLoading.classList.add("hidden");
-          el.readerErrorMsg.textContent = "Errore nel caricamento del PDF. Verifica che il file non sia protetto o danneggiato.";
+          const detail = err && err.message ? ` (${err.message})` : "";
+          el.readerErrorMsg.textContent = "Errore nel caricamento del PDF. Verifica che il file non sia protetto o danneggiato." + detail;
           el.readerErrorBox.classList.remove("hidden");
         }
       }
@@ -3622,6 +3645,7 @@
         }
         state.activeBook = null;
         state.outlineItems = [];
+        state.isLandscapePdf = false;
         state.pageTextCache.clear();
         state.spreadCache.clear();
         state.hasRenderedOnce = false;
@@ -3660,9 +3684,24 @@
         try { await DB.putBookMeta(state.activeBook); } catch {}
       }
 
+      const MAX_CANVAS_DIM = 4096;
+      const MAX_CANVAS_PIXELS = 12000000;
+
       async function renderPageOffscreen(pdfPage, cssScale, dpr, slot, token, trackCancel = true) {
         const vpCss = pdfPage.getViewport({ scale: cssScale });
-        const vpRender = pdfPage.getViewport({ scale: cssScale * dpr });
+        let renderScale = cssScale * dpr;
+        let vpRender = pdfPage.getViewport({ scale: renderScale });
+
+        // Limite di sicurezza GPU per evitare canvas bianchi/vuoti su Android e iOS con PDF ad alta risoluzione
+        const maxDim = Math.max(vpRender.width, vpRender.height);
+        const area = vpRender.width * vpRender.height;
+        let clamp = 1;
+        if (maxDim > MAX_CANVAS_DIM) clamp = Math.min(clamp, MAX_CANVAS_DIM / maxDim);
+        if (area > MAX_CANVAS_PIXELS) clamp = Math.min(clamp, Math.sqrt(MAX_CANVAS_PIXELS / area));
+        if (clamp < 1) {
+          renderScale *= clamp;
+          vpRender = pdfPage.getViewport({ scale: renderScale });
+        }
 
         const offscreen = document.createElement("canvas");
         offscreen.width = Math.max(1, Math.round(vpRender.width));
@@ -3810,7 +3849,7 @@
               ? availW / totalBaseW
               : Math.min(availW / totalBaseW, availH / maxBaseH);
 
-            const cssScale = Math.max(0.25, Math.min(4.0, baseScale * state.zoomFactor));
+            const cssScale = Math.max(0.1, Math.min(4.0, baseScale * state.zoomFactor));
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
             [buf1, buf2] = await Promise.all([
@@ -3840,8 +3879,11 @@
           updateReaderControls(pages);
           saveReadingProgress();
 
-          // Pre-render silenzioso dello spread successivo per sfoglio istantaneo
-          setTimeout(() => prefetchNextSpread(pages[0], stageW, stageH, token), 90);
+          // Pre-render silenzioso dello spread successivo solo per PDF leggeri (< 15 MB)
+          const isHeavyPdf = state.activeBook && (state.activeBook.dimensioneByte || 0) > 15 * 1024 * 1024;
+          if (!isHeavyPdf) {
+            setTimeout(() => prefetchNextSpread(pages[0], stageW, stageH, token), 90);
+          }
         } catch (err) {
           if (err && err.name === "RenderingCancelledException") return;
           if (token !== state.renderToken) return;

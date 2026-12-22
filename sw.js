@@ -1,4 +1,4 @@
-const CACHE_NAME = "sfogliapdf-cache-v4";
+const CACHE_NAME = "sfogliapdf-cache-v5";
 
 const APP_SHELL = [
   "./",
@@ -49,8 +49,8 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
 
-  // Cache-First per asset immutabili PDF.js su CDN
-  if (CDN_ASSETS.includes(url.href)) {
+  // Cache-First per asset PDF.js (core, worker, cmaps e standard_fonts) su CDN
+  if (CDN_ASSETS.includes(url.href) || url.href.startsWith("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/")) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);

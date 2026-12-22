@@ -1,4 +1,4 @@
-const CACHE_NAME = "sfogliapdf-cache-v3";
+const CACHE_NAME = "sfogliapdf-cache-v4";
 
 const APP_SHELL = [
   "./",
@@ -78,9 +78,10 @@ self.addEventListener("fetch", (event) => {
           }
           return fresh;
         } catch {
-          const cached = await cache.match(request) || (request.mode === "navigate" ? await cache.match("./index.html") : null);
+          const cached = await cache.match(request, { ignoreSearch: true })
+            || (request.mode === "navigate" ? (await cache.match("./") || await cache.match("./index.html")) : null);
           if (cached) return cached;
-          throw new Error("Offline e risorsa non in cache");
+          return new Response("Offline", { status: 503, statusText: "Service Unavailable" });
         }
       })()
     );

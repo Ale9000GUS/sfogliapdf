@@ -4356,7 +4356,15 @@
          16. Eventi, Zoom Desktop/Mobile & ResizeObserver
          =========================================================== */
       function bindEvents() {
-        // PWA Install prompt
+        // PWA Install prompt (visibile anche su iOS Safari o quando il prompt automatico non è ancora pronto)
+        const isStandalone = () =>
+          window.matchMedia("(display-mode: standalone)").matches ||
+          window.navigator.standalone === true;
+
+        if (!isStandalone() && /^https?:$/i.test(window.location.protocol)) {
+          el.installPwaBtn.classList.remove("hidden");
+        }
+
         window.addEventListener("beforeinstallprompt", (e) => {
           e.preventDefault();
           deferredInstallPrompt = e;
@@ -4368,11 +4376,32 @@
           showToast("SfogliaPDF installata sul tuo dispositivo!");
         });
         el.installPwaBtn.addEventListener("click", async () => {
-          if (!deferredInstallPrompt) return;
-          deferredInstallPrompt.prompt();
-          try { await deferredInstallPrompt.userChoice; } catch {}
-          deferredInstallPrompt = null;
-          el.installPwaBtn.classList.add("hidden");
+          if (deferredInstallPrompt) {
+            deferredInstallPrompt.prompt();
+            try {
+              const choice = await deferredInstallPrompt.userChoice;
+              if (choice && choice.outcome === "accepted") {
+                el.installPwaBtn.classList.add("hidden");
+              }
+            } catch {}
+            deferredInstallPrompt = null;
+            return;
+          }
+          const ua = navigator.userAgent || "";
+          const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+          const isAndroid = /Android/i.test(ua);
+          let desc = "Apri il menu del browser (⋮ in alto a destra su Chrome/Edge) e seleziona \"Installa app\" oppure \"Aggiungi a schermata Home\".";
+          if (isIos) {
+            desc = "Su iPhone/iPad (Safari): tocca il pulsante Condividi (quadrato con freccia in alto) e poi scegli \"Aggiungi alla schermata Home\".";
+          } else if (isAndroid) {
+            desc = "Su Android: assicurati di aprire il link in Chrome o Edge (non nel browser interno di WhatsApp/Telegram). Tocca il menu ⋮ in alto a destra e seleziona \"Installa app\" o \"Aggiungi a schermata Home\".";
+          }
+          openModal({
+            title: "Installa SfogliaPDF",
+            desc,
+            cancelLabel: "Chiudi",
+            confirmLabel: "Ho capito"
+          });
         });
 
         document.addEventListener("click", () => {

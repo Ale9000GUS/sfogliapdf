@@ -1,10 +1,10 @@
-const CACHE_NAME = "sfogliapdf-cache-v2";
+const CACHE_NAME = "sfogliapdf-cache-v3";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./icons/icon.svg",
+  "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];
